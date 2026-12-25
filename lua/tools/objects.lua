@@ -469,4 +469,113 @@ return function(core)
             return finish({ looked_at = { id = found.id, name = found.name } })
         end,
     })
+
+    -- Skill ids from src/game/skill_defs.h.
+    local SKILL_IDS = {
+        sneak = 8,
+        lockpick = 9,
+        science = 12,
+        repair = 13,
+        traps = 11,
+        first_aid = 6,
+        doctor = 7,
+    }
+
+    core.tool({
+        name = "talk",
+        description = "Walks to a living critter (an id from the state view's critters, with can_talk) and talks to it, as clicking it does. Returns the state view in conversation (keys 1-9 choose a reply); if a fight starts instead, returns on your turn.",
+        schema = core.schema({
+            target = { type = "integer", description = "The critter's id, from the state view." },
+        }, { "target" }),
+        run = function(args)
+            local player = on_map()
+            if fight_unseen() then
+                return fight_started(false)
+            end
+            if math.type(args.target) ~= "integer" then
+                core.fail("target must be a critter's id from the state view")
+            end
+            local found = nil
+            for _, critter in ipairs(state.critters(player, false)) do
+                if critter.id == args.target then
+                    found = critter
+                end
+            end
+            if found == nil then
+                core.fail(("there's no living critter %d in sight"):format(args.target))
+            end
+            if not found.can_talk then
+                core.fail(("%s won't answer: it has nothing to say"):format(found.name))
+            end
+
+            start(fo.talk_to, found.id)
+            core.wait_frames(2)
+            core.wait_until(function()
+                local mode = state.mode(fo.flags())
+                return mode == "dialog" or fo.combat() ~= nil or not fo.player_busy()
+            end, 30000)
+            core.wait_until(function()
+                local mode = state.mode(fo.flags())
+                return mode == "dialog" or fo.combat() ~= nil
+            end, 3000)
+            core.wait_frames(SETTLE_FRAMES)
+
+            local view = state.view()
+            if view.mode ~= "dialog" and view.mode ~= "combat" then
+                view.note = ("You walked up to %s, but no conversation opened; the messages may say why."):format(found.name)
+            end
+            return { data = view }
+        end,
+    })
+
+    core.tool({
+        name = "use_skill",
+        description = "Uses a skill as the skilldex does: lockpick, science, repair, traps, first_aid, doctor or sneak. For sneak no target is needed (it toggles sneaking). For the others give the target's id from objects or critters; the player walks up first. In combat skill use is refused. Returns the state view; the messages say what happened (a terminal may open a conversation, the bomb may arm).",
+        schema = core.schema({
+            skill = { type = "string", enum = { "sneak", "lockpick", "science", "repair", "traps", "first_aid", "doctor" } },
+            target = { type = "integer", description = "The object's or critter's id (not needed for sneak)." },
+        }, { "skill" }),
+        run = function(args)
+            local player = on_map()
+            if fight_unseen() then
+                return fight_started(false)
+            end
+            local id = type(args.skill) == "string" and SKILL_IDS[args.skill:lower()] or nil
+            if id == nil then
+                core.fail("skill must be sneak, lockpick, science, repair, traps, first_aid or doctor")
+            end
+
+            if SKILL_IDS[args.skill:lower()] == SKILL_IDS.sneak then
+                start(fo.use_skill, id, 0)
+            else
+                if math.type(args.target) ~= "integer" then
+                    core.fail("give target, an object's or critter's id from the state view")
+                end
+                local found = nil
+                for _, object in ipairs(objects.list(player)) do
+                    if object.id == args.target then
+                        found = object
+                    end
+                end
+                for _, critter in ipairs(state.critters(player, false)) do
+                    if critter.id == args.target then
+                        found = critter
+                    end
+                end
+                if found == nil then
+                    core.fail(("there's nothing with id %d in sight"):format(args.target))
+                end
+                start(fo.use_skill, id, found.id)
+            end
+
+            core.wait_frames(2)
+            core.wait_until(function()
+                return not fo.player_busy()
+            end, 30000)
+            core.wait_frames(SETTLE_FRAMES)
+            local view = state.view()
+            view.skill = args.skill:lower()
+            return { data = view }
+        end,
+    })
 end

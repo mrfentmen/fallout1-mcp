@@ -13,6 +13,7 @@
 #include "game/object.h"
 #include "game/protinst.h"
 #include "game/proto.h"
+#include "game/skill.h"
 #include "game/stat.h"
 #include "mcp/lua_fields.h"
 #include "mcp/sight.h"
@@ -421,6 +422,50 @@ static int fo_take_result(lua_State* L)
     return 1;
 }
 
+// fo.talk_to(id): walks to living critter `id` and starts its dialogue, as
+// clicking it does (`action_talk_to`). Returns true once taken, or false and
+// why not.
+static int fo_talk_to(lua_State* L)
+{
+    int id = static_cast<int>(luaL_checkinteger(L, 1));
+
+    const char* why;
+    Object* obj = find_target(id, &why);
+    if (obj == nullptr) {
+        return fail(L, why);
+    }
+
+    if (FID_TYPE(obj->fid) != OBJ_TYPE_CRITTER || critter_is_dead(obj)) {
+        return fail(L, "that isn't someone you can talk to");
+    }
+
+    return registered(L, action_talk_to(obj_dude, obj));
+}
+
+// fo.use_skill(skill, id): uses skill `skill` on object or critter `id`,
+// as the skilldex does (`action_use_skill_on`). Sneak toggles on the player
+// and ignores the target. Returns true once taken, or false and why not.
+static int fo_use_skill(lua_State* L)
+{
+    int skill = static_cast<int>(luaL_checkinteger(L, 1));
+    if (skill < 0 || skill >= SKILL_COUNT) {
+        return fail(L, "unknown skill");
+    }
+
+    if (skill == SKILL_SNEAK) {
+        return registered(L, action_use_skill_on(obj_dude, obj_dude, skill));
+    }
+
+    int id = static_cast<int>(luaL_optinteger(L, 2, 0));
+    const char* why;
+    Object* obj = find_target(id, &why);
+    if (obj == nullptr) {
+        return fail(L, why);
+    }
+
+    return registered(L, action_use_skill_on(obj_dude, obj, skill));
+}
+
 void mcp_register_object_bindings(lua_State* L)
 {
     static const luaL_Reg functions[] = {
@@ -430,6 +475,8 @@ void mcp_register_object_bindings(lua_State* L)
         { "loot", fo_loot },
         { "use_object", fo_use_object },
         { "look_at", fo_look_at },
+        { "talk_to", fo_talk_to },
+        { "use_skill", fo_use_skill },
         { "loot_screen", fo_loot_screen },
         { "take", fo_take },
         { "take_result", fo_take_result },
